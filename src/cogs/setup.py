@@ -10,13 +10,18 @@ from loguru import logger
 
 from src.db import get_client
 from src.ui.cards import (
-    ActionRowBuilder,
-    ButtonBuilder,
     FOOTER_TEXT,
-    ForumFlowCard,
-    SectionBuilder,
+    ActionRowBuilder,
     SeparatorBuilder,
     TextDisplayBuilder,
+    card_container,
+    error_card,
+    forum_list_card,
+    forum_removed_card,
+    setup_failed_card,
+    setup_saved_card,
+    status_card,
+    tags_updated_card,
 )
 
 DEFAULT_AUTO_CLOSE_HOURS = 72
@@ -43,21 +48,32 @@ class AutoCloseHoursModal(discord.ui.Modal, title="Set auto-close hours"):
             hours = int(str(self.hours.value).strip())
         except ValueError:
             await interaction.response.send_message(
-                "Auto-close hours must be a whole number.",
+                view=error_card(
+                    "Invalid auto-close window",
+                    "Auto-close hours must be a whole number.",
+                ),
                 ephemeral=True,
             )
             return
 
         if hours < 1 or hours > 8760:
             await interaction.response.send_message(
-                "Auto-close hours must be between 1 and 8760.",
+                view=error_card(
+                    "Invalid auto-close window",
+                    "Auto-close hours must be between 1 and 8760.",
+                ),
                 ephemeral=True,
             )
             return
 
         self.setup_view.auto_close_hours = hours
         await interaction.response.send_message(
-            f"Auto-close updated to `{hours}h`. Click **Save ✅** to store it.",
+            view=status_card(
+                "Auto-close updated",
+                [f"Auto-close is now `{hours}h`. Click **Save setup** to store it."],
+                tone="success",
+                badge="Ready",
+            ),
             ephemeral=True,
         )
 
@@ -126,7 +142,10 @@ class AutoCloseButton(discord.ui.Button[LayoutView]):
     async def callback(self, interaction: discord.Interaction) -> None:
         setup_view = self.view
         if not isinstance(setup_view, ForumSetupView):
-            await interaction.response.send_message("This setup view is no longer active.", ephemeral=True)
+            await interaction.response.send_message(
+                view=error_card("Setup expired", "Open `/forum add` again to continue."),
+                ephemeral=True,
+            )
             return
 
         if not await setup_view.cog.require_manage_guild(interaction):
@@ -138,7 +157,7 @@ class AutoCloseButton(discord.ui.Button[LayoutView]):
 class SaveForumConfigButton(discord.ui.Button[LayoutView]):
     def __init__(self) -> None:
         super().__init__(
-            label="Save ✅",
+            label="Save setup",
             style=discord.ButtonStyle.primary,
             custom_id="forum_setup:save",
         )
@@ -146,7 +165,10 @@ class SaveForumConfigButton(discord.ui.Button[LayoutView]):
     async def callback(self, interaction: discord.Interaction) -> None:
         setup_view = self.view
         if not isinstance(setup_view, ForumSetupView):
-            await interaction.response.send_message("This setup view is no longer active.", ephemeral=True)
+            await interaction.response.send_message(
+                view=error_card("Setup expired", "Open `/forum add` again to continue."),
+                ephemeral=True,
+            )
             return
 
         if interaction.user.id != setup_view.requester_id:
@@ -178,24 +200,26 @@ class ForumSetupView(LayoutView):
         self.staff_role_ids: list[int] = []
         self.auto_close_hours = DEFAULT_AUTO_CLOSE_HOURS
 
-        container = discord.ui.Container(
-            TextDisplayBuilder(f"## Configure ForumFlow for {channel.mention}"),
+        container = card_container(
+            TextDisplayBuilder(f"### Setup wizard\n## Configure {channel.mention}"),
             TextDisplayBuilder(
-                "Choose an optional solved tag, up to five staff roles, and an inactivity window."
+                "Choose how solved threads, staff permissions, and inactive posts should "
+                "work for this forum."
             ),
+            SeparatorBuilder(spacing=discord.SeparatorSpacing.small),
             ActionRowBuilder(SolvedTagSelect(list(channel.available_tags))),
             ActionRowBuilder(StaffRoleSelect()),
             ActionRowBuilder(AutoCloseButton(), SaveForumConfigButton()),
-            SeparatorBuilder(),
+            SeparatorBuilder(spacing=discord.SeparatorSpacing.small),
             TextDisplayBuilder(FOOTER_TEXT),
-            accent_color=0x5865F2,
+            tone="brand",
         )
         self.add_item(container)
 
     async def save(self, interaction: discord.Interaction) -> None:
         if interaction.guild is None:
             await interaction.edit_original_response(
-                view=simple_card("Setup failed", ["ForumFlow setup can only run inside a server."])
+                view=setup_failed_card("ForumFlow setup can only run inside a server.")
             )
             return
 
@@ -211,14 +235,11 @@ class ForumSetupView(LayoutView):
 
         solved_tag = self.cog.tag_name(self.channel, self.solved_tag_id)
         staff_roles = self.cog.role_mentions(interaction.guild, self.staff_role_ids)
-        confirmation = simple_card(
-            "ForumFlow setup saved",
-            [
-                f"Channel: {self.channel.mention}",
-                f"Solved tag: {solved_tag}",
-                f"Staff roles: {staff_roles}",
-                f"Auto-close: `{self.auto_close_hours}h`",
-            ],
+        confirmation = setup_saved_card(
+            channel_mention=self.channel.mention,
+            solved_tag=solved_tag,
+            staff_roles=staff_roles,
+            auto_close_hours=self.auto_close_hours,
         )
         await interaction.edit_original_response(view=confirmation)
 
@@ -245,16 +266,20 @@ class ForumSetupCog(commands.Cog):
             return False
 
         if not interaction.user.guild_permissions.manage_guild:
-            await self.send_ephemeral(interaction, "You need **Manage Server** to use ForumFlow setup.")
+            await self.send_ephemeral(
+                interaction,
+                "You need **Manage Server** to use ForumFlow setup.",
+            )
             return False
 
         return True
 
     async def send_ephemeral(self, interaction: discord.Interaction, message: str) -> None:
+        view = error_card("ForumFlow setup", message)
         if interaction.response.is_done():
-            await interaction.followup.send(message, ephemeral=True)
+            await interaction.followup.send(view=view, ephemeral=True)
         else:
-            await interaction.response.send_message(message, ephemeral=True)
+            await interaction.response.send_message(view=view, ephemeral=True)
 
     async def upsert_guild(self, guild: discord.Guild, added_by: int) -> None:
         client = await get_client()
@@ -309,7 +334,10 @@ class ForumSetupCog(commands.Cog):
             return
 
         if not isinstance(channel, discord.ForumChannel):
-            await interaction.response.send_message("Please choose a forum channel.", ephemeral=True)
+            await interaction.response.send_message(
+                view=error_card("Invalid channel", "Please choose a forum channel."),
+                ephemeral=True,
+            )
             return
 
         await interaction.response.send_message(
@@ -337,7 +365,7 @@ class ForumSetupCog(commands.Cog):
         )
 
         await interaction.response.send_message(
-            view=simple_card("ForumFlow removed", [f"Stopped watching {channel.mention}."]),
+            view=forum_removed_card(channel.mention),
             ephemeral=True,
         )
 
@@ -349,7 +377,10 @@ class ForumSetupCog(commands.Cog):
         client = await get_client()
         response = await (
             client.table("forum_configs")
-            .select("channel_id, solved_tag_id, unanswered_tag_id, staff_role_ids, auto_close_hours")
+            .select(
+                "channel_id, solved_tag_id, unanswered_tag_id, "
+                "staff_role_ids, auto_close_hours"
+            )
             .eq("guild_id", interaction.guild_id)
             .order("created_at")
             .execute()
@@ -358,7 +389,7 @@ class ForumSetupCog(commands.Cog):
         rows = response.data or []
         if not rows:
             await interaction.response.send_message(
-                view=simple_card("Watched forums", ["No forum channels are configured yet."]),
+                view=forum_list_card([]),
                 ephemeral=True,
             )
             return
@@ -369,7 +400,7 @@ class ForumSetupCog(commands.Cog):
             lines.append(f"...and {len(rows) - 20} more.")
 
         await interaction.response.send_message(
-            view=simple_card("Watched forums", lines),
+            view=forum_list_card(lines),
             ephemeral=True,
         )
 
@@ -394,14 +425,26 @@ class ForumSetupCog(commands.Cog):
 
         if solved_tag_id is False:
             await interaction.response.send_message(
-                f"Could not find solved tag `{discord.utils.escape_markdown(solved_tag)}` in {channel.mention}.",
+                view=error_card(
+                    "Solved tag not found",
+                    (
+                        f"Could not find `{discord.utils.escape_markdown(solved_tag)}` "
+                        f"in {channel.mention}."
+                    ),
+                ),
                 ephemeral=True,
             )
             return
 
         if unanswered_tag_id is False:
             await interaction.response.send_message(
-                f"Could not find unanswered tag `{discord.utils.escape_markdown(unanswered_tag)}` in {channel.mention}.",
+                view=error_card(
+                    "Unanswered tag not found",
+                    (
+                        f"Could not find `{discord.utils.escape_markdown(unanswered_tag)}` "
+                        f"in {channel.mention}."
+                    ),
+                ),
                 ephemeral=True,
             )
             return
@@ -418,7 +461,10 @@ class ForumSetupCog(commands.Cog):
 
         if not existing.data:
             await interaction.response.send_message(
-                f"{channel.mention} is not configured yet. Run `/forum add` first.",
+                view=error_card(
+                    "Forum not configured",
+                    f"{channel.mention} is not configured yet. Run `/forum add` first.",
+                ),
                 ephemeral=True,
             )
             return
@@ -437,13 +483,10 @@ class ForumSetupCog(commands.Cog):
         )
 
         await interaction.response.send_message(
-            view=simple_card(
-                "Forum tags updated",
-                [
-                    f"Channel: {channel.mention}",
-                    f"Solved tag: {self.tag_name(channel, solved_tag_id)}",
-                    f"Unanswered tag: {self.tag_name(channel, unanswered_tag_id)}",
-                ],
+            view=tags_updated_card(
+                channel_mention=channel.mention,
+                solved_tag=self.tag_name(channel, solved_tag_id),
+                unanswered_tag=self.tag_name(channel, unanswered_tag_id),
             ),
             ephemeral=True,
         )
@@ -461,8 +504,10 @@ class ForumSetupCog(commands.Cog):
 
         return (
             f"**{channel_label}**\n"
-            f"Solved: {solved_tag} | Unanswered: {unanswered_tag} | "
-            f"Staff: {staff_roles} | Auto-close: `{auto_close_hours}h`"
+            f"**Solved:** {solved_tag}\n"
+            f"**Unanswered:** {unanswered_tag}\n"
+            f"**Staff:** {staff_roles}\n"
+            f"**Auto-close:** `{auto_close_hours}h`"
         )
 
     def resolve_tag_id(self, channel: discord.ForumChannel, raw: str) -> int | None | bool:
@@ -502,16 +547,6 @@ class ForumSetupCog(commands.Cog):
             mentions.append(role.mention if role else f"`{role_id}`")
 
         return ", ".join(mentions)
-
-
-def simple_card(title: str, lines: list[str]) -> ForumFlowCard:
-    return ForumFlowCard(
-        TextDisplayBuilder(f"## {discord.utils.escape_markdown(title)}"),
-        SectionBuilder("\n".join(lines), accessory=ButtonBuilder(label="ForumFlow", disabled=True)),
-        SeparatorBuilder(),
-        TextDisplayBuilder(FOOTER_TEXT),
-    )
-
 
 async def setup(bot: commands.Bot) -> None:
     await bot.add_cog(ForumSetupCog(bot))

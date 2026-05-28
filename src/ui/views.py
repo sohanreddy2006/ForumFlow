@@ -4,6 +4,8 @@ from typing import Any
 
 import discord
 
+from src.ui.cards import status_card
+
 
 class HelpfulView(discord.ui.View):
     def __init__(self, supabase_client: Any, guild_id: int, user_id: int) -> None:
@@ -13,7 +15,7 @@ class HelpfulView(discord.ui.View):
         self.user_id = user_id
 
     @discord.ui.button(
-        label="Helpful ✅",
+        label="Helpful",
         style=discord.ButtonStyle.primary,
         custom_id="helpful",
     )
@@ -35,7 +37,15 @@ class HelpfulView(discord.ui.View):
             )
             .execute()
         )
-        await interaction.response.send_message("Marked helpful.", ephemeral=True)
+        await interaction.response.send_message(
+            view=status_card(
+                "Helpful vote recorded",
+                ["Thanks received was updated for this helper."],
+                tone="success",
+                badge="Recorded",
+            ),
+            ephemeral=True,
+        )
 
     async def _current_thanks_received(self) -> int:
         response = await (

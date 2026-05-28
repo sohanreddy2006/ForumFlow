@@ -9,16 +9,7 @@ from discord.ext import commands
 from loguru import logger
 
 from src.db import get_client
-from src.ui.cards import (
-    ActionRowBuilder,
-    ButtonBuilder,
-    FOOTER_TEXT,
-    ForumFlowCard,
-    SectionBuilder,
-    SeparatorBuilder,
-    TextDisplayBuilder,
-    solved_card,
-)
+from src.ui.cards import duplicate_card, error_card, solved_card
 
 LOCK_AFTER_DAYS = 7
 
@@ -82,7 +73,7 @@ class DuplicateThreadModal(discord.ui.Modal, title="Mark as duplicate"):
         await self.cog.mark_duplicate(context.thread, original_thread)
 
         await interaction.followup.send(
-            view=duplicate_card(context.thread, original_thread),
+            view=duplicate_card(context.thread.name, original_thread.jump_url),
             ephemeral=False,
         )
 
@@ -92,7 +83,9 @@ class SolveCog(commands.Cog):
         self.bot = bot
 
     @app_commands.command(name="solved", description="Mark this forum thread as solved.")
-    @app_commands.describe(user="Helper who solved the thread. Defaults to the latest non-author reply.")
+    @app_commands.describe(
+        user="Helper who solved the thread. Defaults to the latest non-author reply."
+    )
     async def solved(
         self,
         interaction: discord.Interaction,
@@ -107,7 +100,11 @@ class SolveCog(commands.Cog):
 
         existing = await self.fetch_thread_row(context.thread.id)
         if existing is not None and existing.get("status") == "solved":
-            await self.send_error(interaction, "Already solved", "This thread is already marked solved.")
+            await self.send_error(
+                interaction,
+                "Already solved",
+                "This thread is already marked solved.",
+            )
             return
 
         solution_message = await self.pick_solution_message(context.thread, user)
@@ -130,7 +127,11 @@ class SolveCog(commands.Cog):
                 solution_snippet=solution_message.content
                 if solution_message is not None and solution_message.content
                 else "Marked as solved.",
-                thread_url=solution_message.jump_url if solution_message is not None else context.thread.jump_url,
+                thread_url=(
+                    solution_message.jump_url
+                    if solution_message is not None
+                    else context.thread.jump_url
+                ),
             ),
             ephemeral=False,
         )
@@ -149,11 +150,19 @@ class SolveCog(commands.Cog):
 
         existing = await self.fetch_thread_row(context.thread.id)
         if existing is not None and existing.get("status") == "solved":
-            await self.send_error(interaction, "Already solved", "This thread is already marked solved.")
+            await self.send_error(
+                interaction,
+                "Already solved",
+                "This thread is already marked solved.",
+            )
             return
 
         if message.author.bot:
-            await self.send_error(interaction, "Invalid solution", "Bot messages cannot be marked as solutions.")
+            await self.send_error(
+                interaction,
+                "Invalid solution",
+                "Bot messages cannot be marked as solutions.",
+            )
             return
 
         await interaction.response.defer(thinking=True)
@@ -189,7 +198,11 @@ class SolveCog(commands.Cog):
         channel: object,
     ) -> ThreadContext | None:
         if interaction.guild is None:
-            await self.send_error(interaction, "Server only", "ForumFlow solve actions only work in servers.")
+            await self.send_error(
+                interaction,
+                "Server only",
+                "ForumFlow solve actions only work in servers.",
+            )
             return None
 
         if not isinstance(channel, discord.Thread):
@@ -235,7 +248,11 @@ class SolveCog(commands.Cog):
         context: ThreadContext,
     ) -> bool:
         if not isinstance(interaction.user, discord.Member):
-            await self.send_error(interaction, "Missing permissions", "Only server members can use this action.")
+            await self.send_error(
+                interaction,
+                "Missing permissions",
+                "Only server members can use this action.",
+            )
             return False
 
         if interaction.user.id == context.thread.owner_id:
@@ -465,31 +482,6 @@ def parse_thread_id(value: str) -> int | None:
 
 def display_name(user: discord.abc.User) -> str:
     return getattr(user, "display_name", user.name)
-
-
-def error_card(title: str, message: str) -> ForumFlowCard:
-    return ForumFlowCard(
-        TextDisplayBuilder(f"## {discord.utils.escape_markdown(title)}"),
-        SectionBuilder(
-            discord.utils.escape_markdown(message),
-            accessory=ButtonBuilder(label="ForumFlow", disabled=True),
-        ),
-        SeparatorBuilder(),
-        TextDisplayBuilder(FOOTER_TEXT),
-    )
-
-
-def duplicate_card(thread: discord.Thread, original_thread: discord.Thread) -> ForumFlowCard:
-    return ForumFlowCard(
-        TextDisplayBuilder("## Marked as duplicate"),
-        SectionBuilder(
-            f"**{discord.utils.escape_markdown(thread.name)}** now points to the original thread.",
-            accessory=ButtonBuilder(label="Open original", url=original_thread.jump_url),
-        ),
-        SeparatorBuilder(),
-        TextDisplayBuilder(FOOTER_TEXT),
-    )
-
 
 async def setup(bot: commands.Bot) -> None:
     cog = SolveCog(bot)

@@ -11,6 +11,7 @@ from loguru import logger
 
 from src.config import Settings, get_settings
 from src.db import close_client, get_client
+from src.ui.cards import status_card
 
 COGS_PACKAGE = "src.cogs"
 COGS_PATH = Path(__file__).parent / "cogs"
@@ -74,7 +75,12 @@ class ForumFlowBot(commands.Bot):
 async def ping_command(interaction: discord.Interaction) -> None:
     latency_ms = round(interaction.client.latency * 1000)
     await interaction.response.send_message(
-        f"Pong! `{latency_ms}ms`",
+        view=status_card(
+            "ForumFlow is online",
+            [f"Gateway latency: `{latency_ms}ms`"],
+            tone="success" if latency_ms < 250 else "warning",
+            badge="Live",
+        ),
         ephemeral=True,
     )
 
