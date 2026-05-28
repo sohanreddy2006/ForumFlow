@@ -1,0 +1,23 @@
+[project]
+name = "forumflow"
+version = "0.1.0"
+description = "ForumFlow turns Discord forum channels into searchable knowledge bases."
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "discord.py==2.7.1",
+    "loguru==0.7.3",
+    "openai==1.109.1",
+    "pydantic-settings==2.14.1",
+    "python-dotenv==1.2.2",
+    "supabase==2.30.0",
+]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
